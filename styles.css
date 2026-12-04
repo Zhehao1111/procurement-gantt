@@ -325,3 +325,17 @@ body.boot .g-row{animation:rowIn .4s both; animation-delay:calc(var(--i,0)*50ms)
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none !important; transition:none !important}
 }
+/* ---------- comments & password login ---------- */
+.p-cm{display:inline-block;margin-right:6px;padding:0 6px;border-radius:8px;background:var(--blue-soft);color:var(--blue-deep);font-size:.66rem;line-height:1.5}
+.cm-list{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px}
+.cm-item{border:1px solid var(--line-soft);border-radius:var(--radius-s);padding:8px 10px;background:var(--surface-2)}
+.cm-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.cm-name{font-weight:600;color:var(--ink);font-size:.78rem}
+.cm-time{color:var(--ink-mute);font-size:.68rem}
+.cm-del{margin-left:auto;border:0;background:none;color:var(--red-deep);font-size:.68rem;cursor:pointer;padding:2px 4px;border-radius:4px}
+.cm-del:hover{background:var(--red-soft)}
+.cm-body{color:var(--ink-dim);font-size:.78rem;white-space:pre-wrap;word-break:break-word}
+.cm-form{border-top:1px solid var(--line-soft);padding-top:8px}
+.adv-login{margin-top:10px;border:1px solid var(--line-soft);border-radius:var(--radius-s);padding:6px 10px}
+.adv-login summary{cursor:pointer;color:var(--ink-mute);font-size:.72rem}
+.adv-login[open] summary{margin-bottom:6px}
