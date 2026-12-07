@@ -277,7 +277,7 @@ const selection = new Set();
 const LS_DATA = 'pgk.board.v1', LS_UI = 'pgk.ui.v1';
 const API = '/functions/v1/app/api';
 const GH_PAT = 'pgk.gh.pat';
-const GH_GPAT = 'pgk.gh.gpat', GH_ROLE = 'pgk.gh.role', LS_CM = 'pgk.comments.v1';
+const GH_GPAT = 'pgk.gh.gpat', GH_ROLE = 'pgk.gh.role', GH_DK = 'pgk.gh.dk', LS_CM = 'pgk.comments.v1';
 let guest = false, ghAuth = null, threads = [], threadsRL = false;
 let gh = null;
 const b64enc = s => { const b = new TextEncoder().encode(s); let out = ''; for (let i = 0; i < b.length; i += 8192) out += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return btoa(out); };
@@ -299,12 +299,33 @@ async function ghOwnerInit(pat) {
   try {
     const file = await ghContents(pat);
     gh.sha = file.sha;
-    data = JSON.parse(b64dec(file.content));
+    data = await parseBoardPayload(JSON.parse(b64dec(file.content)), pat);
   } catch (e) {
     if (e.status !== 404) throw e;
     gh.sha = ''; data = emptyBoard();
   }
   cloudVersion = 1;
+}
+async function parseBoardPayload(obj, pat) {
+  if (obj && obj.v === 1 && obj.ct) return openEnvelope(obj, await ensureDataKey(pat));
+  if (obj && obj.projects) return obj;
+  throw new Error('bad-payload');
+}
+async function ensureDataKey(pat) {
+  const dk = sessionStorage.getItem(GH_DK);
+  if (dk) return importDataKey(dk);
+  if (pat && ghAuth && ghAuth.wraps && ghAuth.wraps.recovery) {
+    const w = ghAuth.wraps.recovery;
+    const kek = await kdfKey(pat, b64u8(w.salt), ghAuth.iter);
+    const raw = await decRaw(w, kek);
+    sessionStorage.setItem(GH_DK, u8b64(raw));
+    return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+  throw new Error('no-data-key');
+}
+function clearSession() {
+  for (const k of [GH_PAT, GH_GPAT, GH_ROLE, GH_DK]) sessionStorage.removeItem(k);
+  owner = false; guest = false;
 }
 
 function loadUI() { try { const u = JSON.parse(localStorage.getItem(LS_UI)); if (u) ui = { ...ui, ...u }; } catch (e) {} }
@@ -331,14 +352,21 @@ async function initAdapter() {
     owner = false; guest = false;
     if (pat) {
       try { await ghOwnerInit(pat); owner = true; }
-      catch (e) { if (e.status === 401) { sessionStorage.removeItem(GH_PAT); sessionStorage.removeItem(GH_ROLE); } owner = false; }
-    } else if (gpat) {
-      try { await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?per_page=1`, { headers: ghHeaders(gpat) }); guest = true; }
-      catch (e) { if (e.status === 401) { sessionStorage.removeItem(GH_GPAT); sessionStorage.removeItem(GH_ROLE); } guest = false; }
-    }
-    if (!owner) {
-      try { const st = await fetchJSON('data.json?t=' + Date.now()); data = st && st.projects ? st : emptyBoard(); }
-      catch (e) { data = emptyBoard(); }
+      catch (e) {
+        if (e.status === 401) { sessionStorage.removeItem(GH_PAT); sessionStorage.removeItem(GH_ROLE); }
+        else if (e.message === 'no-data-key' || e.message === 'bad-payload' || e.name === 'OperationError') { clearSession(); }
+        owner = false;
+      }
+    } else if (gpat && sessionStorage.getItem(GH_DK)) {
+      try {
+        await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?per_page=1`, { headers: ghHeaders(gpat) });
+        data = await parseBoardPayload(await fetchJSON('data.json?t=' + Date.now()), null);
+        guest = true;
+      } catch (e) {
+        if (e.status === 401) { sessionStorage.removeItem(GH_GPAT); sessionStorage.removeItem(GH_ROLE); }
+        else if (e.message === 'no-data-key' || e.message === 'bad-payload' || e.name === 'OperationError') { clearSession(); }
+        guest = false;
+      }
     }
     if (!data) data = emptyBoard();
     return;
@@ -363,7 +391,8 @@ async function pushGH(initial) {
   const pat = sessionStorage.getItem(GH_PAT);
   if (!pat) { owner = false; applyReadonly(); renderAll(); return; }
   try {
-    const body = { message: 'board update ' + new Date().toISOString(), content: b64enc(JSON.stringify(data)) };
+    const payload = await envelopeFrom(data, await ensureDataKey(pat));
+    const body = { message: 'board update ' + new Date().toISOString(), content: b64enc(JSON.stringify(payload)) };
     if (gh.branch) body.branch = gh.branch;
     if (gh.sha) body.sha = gh.sha;
     const res = await fetch(`${gh.api}/repos/${gh.owner}/${gh.repo}/contents/data.json`, { method: 'PUT', headers: { ...ghHeaders(pat), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -372,7 +401,7 @@ async function pushGH(initial) {
     gh.sha = j.content && j.content.sha; renderFoot();
   } catch (e) {
     if (e.status === 409 || e.status === 422) {
-      try { const file = await ghContents(pat); gh.sha = file.sha; data = JSON.parse(b64dec(file.content)); renderAll(); toast('共享数据已被更新，已刷新到最新版本', 'err'); } catch (e2) {}
+      try { const file = await ghContents(pat); gh.sha = file.sha; data = await parseBoardPayload(JSON.parse(b64dec(file.content)), pat); renderAll(); toast('共享数据已被更新，已刷新到最新版本', 'err'); } catch (e2) {}
     } else if (e.status === 401) { sessionStorage.removeItem(GH_PAT); owner = false; applyReadonly(); renderAll(); toast('令牌已失效，已切换只读视图', 'err'); }
     else if (e.status === 403) toast('令牌无该仓库写入权限，改动暂存于本次会话', 'err');
     else if (!initial) toast('GitHub 保存失败，改动暂存于本次会话', 'err');
@@ -407,6 +436,27 @@ async function decToken(blob, pwd, iter) {
   const key = await kdfKey(pwd, b64u8(blob.salt), iter);
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u8(blob.iv) }, key, b64u8(blob.ct)));
 }
+async function encTokenWithKey(pat, key) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(pat)));
+  return { iv: u8b64(iv), ct: u8b64(ct) };
+}
+async function encRaw(u8, key) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, u8));
+  return { iv: u8b64(iv), ct: u8b64(ct) };
+}
+async function decRaw(blob, key) {
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64u8(blob.iv) }, key, b64u8(blob.ct)));
+}
+const importDataKey = b64 => crypto.subtle.importKey('raw', b64u8(b64), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+async function envelopeFrom(obj, key) {
+  const e = await encRaw(new TextEncoder().encode(JSON.stringify(obj)), key);
+  return { v: 1, iv: e.iv, ct: e.ct };
+}
+async function openEnvelope(env, key) {
+  return JSON.parse(new TextDecoder().decode(await decRaw(env, key)));
+}
 const pwdStrong = s => s.length >= 12 && /[a-zA-Z]/.test(s) && /\d/.test(s);
 async function putAuthFile(auth, pat) {
   let sha;
@@ -425,17 +475,24 @@ function threadFor(pid) { return threads.find(t => t.pid === pid); }
 async function loadThreads() {
   if (mode === 'gh') {
     threadsRL = false;
+    const pat = cmToken();
+    if (!pat) { threads = []; return; }
     try {
-      const list = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?labels=pgk-comment&state=open&per_page=100`);
+      const K = await ensureDataKey(owner ? pat : null);
+      const list = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?labels=pgk-comment&state=open&per_page=100`, { headers: ghHeaders(pat) });
       const map = {};
       for (const it of list) {
         const i = (it.body || '').indexOf(CM_MARK); if (i < 0) continue;
-        let pid; try { pid = JSON.parse((it.body || '').slice(i + CM_MARK.length)).pid; } catch (e) { continue; }
+        let pid;
+        try {
+          const j = JSON.parse((it.body || '').slice(i + CM_MARK.length));
+          pid = j.e ? (await openEnvelope(j.e, K)).pid : j.pid;
+        } catch (e) { continue; }
         if (!pid) continue;
         if (!map[pid] || it.number < map[pid].number) map[pid] = { number: it.number, count: it.comments || 0 };
       }
       threads = Object.keys(map).map(pid => ({ pid, number: map[pid].number, count: map[pid].count }));
-    } catch (e) { threads = []; if (e.status === 403 || e.status === 429) { threadsRL = true; toast('留言列表加载受限（GitHub 匿名限流），请稍后重试', 'err'); } }
+    } catch (e) { threads = []; if (e.status === 403 || e.status === 429) { threadsRL = true; toast('留言列表加载受限，请稍后点「刷新数据」重试', 'err'); } }
   } else if (mode === 'local') {
     const all = localComments();
     threads = Object.keys(all).map(pid => ({ pid, number: 0, count: all[pid].length }));
@@ -444,12 +501,18 @@ async function loadThreads() {
 async function fetchComments(pid) {
   if (mode === 'local') return (localComments()[pid] || []).slice().sort((a, b) => a.t.localeCompare(b.t));
   const t = threadFor(pid); if (!t) return threadsRL ? null : [];
+  const pat = cmToken(); if (!pat) return [];
   try {
-    const list = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues/${t.number}/comments?per_page=100`);
+    const K = await ensureDataKey(owner ? pat : null);
+    const list = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues/${t.number}/comments?per_page=100`, { headers: ghHeaders(pat) });
     const out = [];
     for (const c of list) {
       const i = (c.body || '').indexOf(CM_MARK); if (i < 0) continue;
-      try { const j = JSON.parse((c.body || '').slice(i + CM_MARK.length)); out.push({ id: c.id, n: j.n || '匿名', t: j.t || c.created_at, m: j.m || '' }); } catch (e) {}
+      try {
+        const j = JSON.parse((c.body || '').slice(i + CM_MARK.length));
+        const p = j.e ? await openEnvelope(j.e, K) : j;
+        out.push({ id: c.id, n: p.n || '匿名', t: p.t || c.created_at, m: p.m || '' });
+      } catch (e) {}
     }
     return out.sort((a, b) => a.t.localeCompare(b.t));
   } catch (e) { return (e.status === 403 || e.status === 429) ? null : []; }
@@ -461,13 +524,13 @@ async function postComment(pid, name, text) {
     saveLocalComments(all); save(); await loadThreads(); return;
   }
   const pat = cmToken(); if (!pat) throw new Error('no-token');
+  const K = await ensureDataKey(owner ? pat : null);
   let t = threadFor(pid);
   if (!t) {
-    const p = data.projects.find(x => x.id === pid);
-    const j = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues`, { method: 'POST', headers: { ...ghHeaders(pat), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: `[留言] ${p ? p.name : pid}`, body: CM_MARK + JSON.stringify({ pid }), labels: ['pgk-comment'] }) });
+    const j = await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues`, { method: 'POST', headers: { ...ghHeaders(pat), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '[留言] 项目线程', body: CM_MARK + JSON.stringify({ e: await envelopeFrom({ pid }, K) }), labels: ['pgk-comment'] }) });
     t = { pid, number: j.number, count: 0 }; threads.push(t);
   }
-  await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues/${t.number}/comments`, { method: 'POST', headers: { ...ghHeaders(pat), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: CM_MARK + JSON.stringify({ n: name, t: new Date().toISOString(), m: text }) }) });
+  await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues/${t.number}/comments`, { method: 'POST', headers: { ...ghHeaders(pat), 'Content-Type': 'application/json' }, body: JSON.stringify({ body: CM_MARK + JSON.stringify({ e: await envelopeFrom({ n: name, t: new Date().toISOString(), m: text }, K) }) }) });
   await loadThreads();
 }
 async function deleteComment(pid, id) {
@@ -701,6 +764,13 @@ function applyReadonly() {
   $('#btnGhLogout').hidden = !(mode === 'gh' && (owner || guest));
   $('#btnGhRefresh').hidden = mode !== 'gh';
 }
+function showGate() {
+  $('#app').hidden = true; $('#gate').hidden = false;
+  $('#gateSetup').hidden = !!ghAuth;
+  $('#gatePwd').disabled = !ghAuth;
+  $('#gateLogin').disabled = !ghAuth;
+}
+function hideGate() { $('#gate').hidden = true; $('#app').hidden = false; }
 
 /* ---------- tooltip ---------- */
 const tooltip = $('#tooltip');
@@ -820,7 +890,7 @@ function openProjectDrawer(pid) {
 function openAuthSetup() {
   if (mode !== 'gh') { toast('密码设置仅在 GitHub 共享模式可用', 'err'); return; }
   openModal('密码与令牌设置', `
-    <p class="hint">令牌用密码加密（PBKDF2 60 万次＋AES-GCM），密文存仓库 auth.json；密码本身不存任何地方。请设≥12 位含字母和数字的强密码。重跑设置＝改密码／换令牌；忘记密码时管理员可先用高级令牌登录再重跑。</p>
+    <p class="hint">项目数据与留言均加密存储（AES-GCM），令牌另用密码加密（PBKDF2 60 万次）存仓库 auth.json；密码本身不存任何地方。访客须登录才能查看看板。请设≥12 位含字母和数字的强密码。重跑设置＝改密码／换令牌；忘记密码时管理员可先用高级令牌登录再重跑。</p>
     <div class="field"><label>管理员令牌（Contents＋Issues 读写）</label><input type="password" id="asAdminPat" autocomplete="off" placeholder="github_pat_…"></div>
     <div class="field"><label>访客令牌（仅 Issues 读写）</label><input type="password" id="asGuestPat" autocomplete="off" placeholder="github_pat_…"></div>
     <div class="field"><label>管理员密码</label><input type="password" id="asAdminPwd" autocomplete="new-password" placeholder="≥12 位，含字母和数字"></div>
@@ -1222,10 +1292,33 @@ async function patLogin(btn) {
   if (!pat) { toast('请粘贴令牌', 'err'); return; }
   sessionStorage.setItem(GH_PAT, pat); sessionStorage.setItem(GH_ROLE, 'owner'); sessionStorage.removeItem(GH_GPAT);
   try {
-    await ghOwnerInit(pat); owner = true; guest = false; closeModal(); applyReadonly(); renderAll(); loadThreads().then(renderAll); toast('已登录，编辑将同步到 GitHub');
+    await ghOwnerInit(pat); owner = true; guest = false; closeModal(); hideGate(); applyReadonly(); renderAll(); loadThreads().then(renderAll);
+    toast(ghAuth && ghAuth.wraps ? '已登录，编辑将同步到 GitHub' : '已登录。数据尚未加密：请点「设置 → 密码与令牌设置」完成向导');
   } catch (err) {
-    sessionStorage.removeItem(GH_PAT); sessionStorage.removeItem(GH_ROLE);
+    sessionStorage.removeItem(GH_PAT); sessionStorage.removeItem(GH_ROLE); sessionStorage.removeItem(GH_DK);
     toast(err.status === 401 || err.status === 404 ? '令牌无效或无该仓库权限' : '登录失败，请稍后重试', 'err');
+  }
+}
+async function passwordLogin(pwd) {
+  const iter = ghAuth.iter;
+  try {
+    const pat = await decToken(ghAuth.admin, pwd, iter);
+    const w = ghAuth.wraps.admin;
+    const raw = await decRaw(w, await kdfKey(pwd, b64u8(w.salt), iter));
+    sessionStorage.setItem(GH_DK, u8b64(raw));
+    sessionStorage.setItem(GH_PAT, pat); sessionStorage.setItem(GH_ROLE, 'owner'); sessionStorage.removeItem(GH_GPAT);
+    await ghOwnerInit(pat); owner = true; guest = false;
+    return 'owner';
+  } catch (e1) {
+    const gpat = await decToken(ghAuth.guest, pwd, iter);
+    const w = ghAuth.wraps.guest;
+    const raw = await decRaw(w, await kdfKey(pwd, b64u8(w.salt), iter));
+    sessionStorage.setItem(GH_DK, u8b64(raw));
+    await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?per_page=1`, { headers: ghHeaders(gpat) });
+    data = await parseBoardPayload(await fetchJSON('data.json?t=' + Date.now()), null);
+    sessionStorage.setItem(GH_GPAT, gpat); sessionStorage.setItem(GH_ROLE, 'guest'); sessionStorage.removeItem(GH_PAT);
+    guest = true; owner = false;
+    return 'guest';
   }
 }
 modalBody.addEventListener('click', e => { const b = e.target.closest('[data-act="gh-login"]'); if (b) patLogin(b); });
@@ -1240,21 +1333,13 @@ modalFoot.addEventListener('click', async e => {
     if (!ghAuth) { toast('尚未设置密码登录：请点「密码设置」先完成向导', 'err'); return; }
     btn.disabled = true; btn.textContent = '验证中…';
     try {
-      const pat = await decToken(ghAuth.admin, pwd, ghAuth.iter);
-      sessionStorage.setItem(GH_PAT, pat); sessionStorage.setItem(GH_ROLE, 'owner'); sessionStorage.removeItem(GH_GPAT);
-      await ghOwnerInit(pat); owner = true; guest = false;
-      closeModal(); applyReadonly(); renderAll(); loadThreads().then(renderAll); toast('已以管理员登录，编辑将同步到 GitHub');
-    } catch (e1) {
-      try {
-        const gpat = await decToken(ghAuth.guest, pwd, ghAuth.iter);
-        await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?per_page=1`, { headers: ghHeaders(gpat) });
-        sessionStorage.setItem(GH_GPAT, gpat); sessionStorage.setItem(GH_ROLE, 'guest'); sessionStorage.removeItem(GH_PAT);
-        guest = true; owner = false;
-        closeModal(); applyReadonly(); renderAll(); loadThreads().then(renderAll); toast('已以访客登录，可在项目下留言');
-      } catch (e2) {
-        btn.disabled = false; btn.textContent = '登录';
-        toast('密码错误，或凭据已过期（管理员可用「密码设置」重置）', 'err');
-      }
+      const role = await passwordLogin(pwd);
+      closeModal(); hideGate(); applyReadonly(); renderAll(); loadThreads().then(renderAll);
+      toast(role === 'owner' ? '已以管理员登录，编辑将同步到 GitHub' : '已以访客登录，可在项目下留言');
+    } catch (e) {
+      clearSession();
+      btn.disabled = false; btn.textContent = '登录';
+      toast('密码错误，或凭据已过期（管理员可用「密码设置」重置）', 'err');
     }
     return;
   }
@@ -1268,14 +1353,28 @@ modalFoot.addEventListener('click', async e => {
       await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}`, { headers: ghHeaders(ap) });
       await fetchJSON(`${gh.api}/repos/${gh.owner}/${gh.repo}/issues?per_page=1`, { headers: ghHeaders(gp) });
       const iter = 600000;
-      const auth = { v: 1, iter, admin: await encToken(ap, aw, iter), guest: await encToken(gp, gw, iter) };
+      const existingDk = sessionStorage.getItem(GH_DK);
+      const Kraw = existingDk ? b64u8(existingDk) : crypto.getRandomValues(new Uint8Array(32));
+      const K = await crypto.subtle.importKey('raw', Kraw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+      const mkWrap = async secret => { const salt = crypto.getRandomValues(new Uint8Array(16)); return { salt: u8b64(salt), ...await encRaw(Kraw, await kdfKey(secret, salt, iter)) }; };
+      const mkCred = async (pat, pwd) => { const salt = crypto.getRandomValues(new Uint8Array(16)); return { salt: u8b64(salt), ...await encTokenWithKey(pat, await kdfKey(pwd, salt, iter)) }; };
+      const auth = { v: 2, iter, admin: await mkCred(ap, aw), guest: await mkCred(gp, gw), wraps: { admin: await mkWrap(aw), guest: await mkWrap(gw), recovery: await mkWrap(ap) } };
+      sessionStorage.setItem(GH_DK, u8b64(Kraw));
+      if (!existingDk || !ghAuth || ghAuth.v !== 2) {
+        const body = { message: 'encrypt board data ' + new Date().toISOString(), content: b64enc(JSON.stringify(await envelopeFrom(data, K))) };
+        if (gh.branch) body.branch = gh.branch;
+        if (gh.sha) body.sha = gh.sha;
+        const res = await fetch(`${gh.api}/repos/${gh.owner}/${gh.repo}/contents/data.json`, { method: 'PUT', headers: { ...ghHeaders(ap), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) { const err = new Error('http ' + res.status); err.status = res.status; throw err; }
+        const j = await res.json(); gh.sha = j.content && j.content.sha;
+      }
       await putAuthFile(auth, ap);
       ghAuth = auth;
       sessionStorage.setItem(GH_PAT, ap); sessionStorage.setItem(GH_ROLE, 'owner'); sessionStorage.removeItem(GH_GPAT);
       await ghOwnerInit(ap); owner = true; guest = false;
-      closeModal(); applyReadonly(); renderAll(); loadThreads().then(renderAll); toast('密码设置已发布，已以管理员登录');
+      closeModal(); hideGate(); applyReadonly(); renderAll(); loadThreads().then(renderAll); toast('密码设置已发布：数据与留言已加密，已以管理员登录');
     } catch (e) {
-      toast(e.status === 401 || e.status === 403 || e.status === 404 ? '令牌无效或权限不足（管理员需 Contents＋Issues，访客需 Issues）' : '设置失败，请稍后重试', 'err');
+      toast(e.status === 409 || e.status === 422 ? '数据已被他人更新：请点「刷新数据」后重跑向导' : (e.status === 401 || e.status === 403 || e.status === 404 ? '令牌无效或权限不足（管理员需 Contents＋Issues，访客需 Issues）' : '设置失败，请稍后重试'), 'err');
       btn.disabled = false; btn.textContent = '加密并发布';
     }
     return;
@@ -1322,21 +1421,42 @@ $('#emptyNew').addEventListener('click', openNewProject);
 $('#emptySeed').addEventListener('click', () => { data = seed(); S = data.settings; save(); renderAll(); toast('示例数据已载入'); });
 $('#btnSettings').addEventListener('click', () => { if (guard()) openSettings(); });
 $('#btnConflicts').addEventListener('click', () => openArrangements());
-$('#btnGhLogin').addEventListener('click', () => openModal('登录', `
-  <p class="hint">输入管理员密码可编辑排期；输入访客密码可在项目下留言。密码只在本浏览器内用于解密凭据，不上传、不保存。</p>
+function openGhLoginModal() {
+  openModal('登录', `
+  <p class="hint">输入管理员密码可编辑排期；输入访客密码可查看看板并留言。密码只在本浏览器内用于解密凭据，不上传、不保存。</p>
   <div class="field"><label>密码</label><input type="password" id="lgPwd" autocomplete="off" placeholder="管理员或访客密码"></div>
   ${ghAuth ? '' : '<p class="hint">尚未设置密码登录：管理员请点下方「密码设置」按向导完成。</p>'}
   <details class="adv-login"><summary>令牌登录（高级）</summary>
     <div class="field"><label>令牌</label><input type="password" id="ghPat" autocomplete="off" placeholder="github_pat_…"></div>
     <div class="btnrow"><button class="btn" data-act="gh-login">用令牌登录并同步</button></div>
   </details>`,
-  `<button class="btn" data-act="m-cancel">取消</button><button class="btn" data-act="auth-setup-open">密码设置</button><button class="btn gold" data-act="pwd-login">登录</button>`, { type: 'gh-login' }));
-$('#btnGhLogout').addEventListener('click', () => { sessionStorage.removeItem(GH_PAT); sessionStorage.removeItem(GH_GPAT); sessionStorage.removeItem(GH_ROLE); owner = false; guest = false; applyReadonly(); renderAll(); toast('已退出，当前为只读视图'); });
+  `<button class="btn" data-act="m-cancel">取消</button><button class="btn" data-act="auth-setup-open">密码设置</button><button class="btn gold" data-act="pwd-login">登录</button>`, { type: 'gh-login' });
+}
+$('#btnGhLogin').addEventListener('click', () => openGhLoginModal());
+$('#gateAdv').addEventListener('click', () => openGhLoginModal());
+$('#gateLogin').addEventListener('click', async () => {
+  const err = $('#gateErr'); err.hidden = true;
+  if (!ghAuth) { err.textContent = '尚未设置访问密码：管理员请点下方「令牌登录 / 初始设置」。'; err.hidden = false; return; }
+  const pwd = $('#gatePwd').value;
+  if (!pwd) { err.textContent = '请输入密码。'; err.hidden = false; return; }
+  const btn = $('#gateLogin'); btn.disabled = true; btn.textContent = '验证中…';
+  try {
+    const role = await passwordLogin(pwd);
+    $('#gatePwd').value = ''; hideGate(); applyReadonly(); renderAll(); loadThreads().then(renderAll);
+    toast(role === 'owner' ? '已以管理员登录，编辑将同步到 GitHub' : '已以访客登录，可在项目下留言');
+    setTimeout(() => scrollToDay(TODAY, true), 120);
+  } catch (e) {
+    clearSession();
+    err.textContent = '密码错误，或凭据已过期（管理员可用「令牌登录 / 初始设置」重置）。'; err.hidden = false;
+  } finally { btn.disabled = false; btn.textContent = '登录'; }
+});
+$('#gatePwd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#gateLogin').click(); } });
+$('#btnGhLogout').addEventListener('click', () => { clearSession(); data = emptyBoard(); S = data.settings; threads = []; selection.clear(); undoStack.length = 0; closeDrawer(); closeModal(); renderAll(); showGate(); toast('已退出登录'); });
 $('#btnGhRefresh').addEventListener('click', async () => {
   const pat = sessionStorage.getItem(GH_PAT);
   try {
-    if (pat && owner) { const f = await ghContents(pat); gh.sha = f.sha; data = JSON.parse(b64dec(f.content)); }
-    else { const st = await fetchJSON('data.json?t=' + Date.now()); if (st && st.projects) data = st; }
+    if (pat && owner) { const f = await ghContents(pat); gh.sha = f.sha; data = await parseBoardPayload(JSON.parse(b64dec(f.content)), pat); }
+    else { data = await parseBoardPayload(await fetchJSON('data.json?t=' + Date.now()), null); }
     data.settings = { ...defaultSettings(), ...data.settings }; data.trips = data.trips || []; S = data.settings;
     await loadThreads();
     renderAll(); toast('已刷新到最新发布数据');
@@ -1404,7 +1524,7 @@ $('#importFile').addEventListener('change', e => {
 /* ---------- keyboard / resize ---------- */
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (!modalWrap.hidden) closeModal(); else if (!drawer.hidden) closeDrawer(); }
-  if (e.key === '/' && !/input|textarea|select/i.test(document.activeElement.tagName)) { e.preventDefault(); $('#searchInput').focus(); }
+  if (e.key === '/' && !$('#app').hidden && !/input|textarea|select/i.test(document.activeElement.tagName)) { e.preventDefault(); $('#searchInput').focus(); }
 });
 let rzTimer = null;
 window.addEventListener('resize', () => { clearTimeout(rzTimer); rzTimer = setTimeout(() => { calcLeftW(); renderAll(); }, 160); });
@@ -1414,6 +1534,12 @@ window.addEventListener('resize', () => { clearTimeout(rzTimer); rzTimer = setTi
   loadUI();
   document.body.classList.add('boot');
   await initAdapter();
+  if (mode === 'gh' && !owner && !guest) {
+    data = emptyBoard(); S = data.settings;
+    applyReadonly(); showGate();
+    setTimeout(() => document.body.classList.remove('boot'), 300);
+    return;
+  }
   if (!data) {
     try { const raw = localStorage.getItem(LS_DATA); if (raw) data = JSON.parse(raw); } catch (e) {}
     if (!data || !data.projects) data = seed();
@@ -1422,7 +1548,7 @@ window.addEventListener('resize', () => { clearTimeout(rzTimer); rzTimer = setTi
   data.trips = data.trips || [];
   data.projects.forEach(p => { p.contact = p.contact || ''; p.initiated = p.initiated !== false; });
   S = data.settings;
-  applyReadonly();
+  hideGate(); applyReadonly();
   await loadThreads();
   renderAll();
   setTimeout(() => document.body.classList.remove('boot'), 1000);

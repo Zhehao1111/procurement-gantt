@@ -336,3 +336,16 @@ body.boot .g-row{animation:rowIn .4s both; animation-delay:calc(var(--i,0)*50ms)
 .adv-login{margin-top:10px;border:1px solid var(--line-soft);border-radius:var(--radius-s);padding:6px 10px}
 .adv-login summary{cursor:pointer;color:var(--ink-mute);font-size:.72rem}
 .adv-login[open] summary{margin-bottom:6px}
+
+/* ---------- login gate ---------- */
+#gate{position:fixed; inset:0; z-index:60; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:20px}
+.gate-card{width:100%; max-width:400px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:30px 30px 24px; text-align:center; box-shadow:var(--shadow)}
+.gate-mark{width:44px; height:44px; color:var(--ink); margin-bottom:12px}
+.gate-card h1{font-size:1.15rem; margin:0 0 4px; color:var(--ink)}
+.gate-sub{margin:0 0 18px; color:var(--ink-mute); font-size:.85rem}
+.gate-card .field{text-align:left; margin-bottom:10px}
+.gate-err{color:var(--red); font-size:.8rem; margin:0 0 10px; text-align:left}
+.gate-btn{width:100%; display:flex; justify-content:center}
+.gate-adv{margin-top:14px; width:100%; display:flex; justify-content:center}
+#gateSetup{margin:12px 0 0}
+@media (max-width:560px){.gate-card{padding:24px 18px 18px}}

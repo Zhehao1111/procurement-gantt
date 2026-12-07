@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div id="app" hidden>
 <header class="topbar">
   <div class="brand">
     <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor" opacity=".12"/><rect x="6" y="8" width="14" height="4" rx="2" fill="#2563eb"/><rect x="10" y="14" width="16" height="4" rx="2" fill="#16a34a"/><rect x="6" y="20" width="10" height="4" rx="2" fill="#d97706"/></svg>
@@ -97,6 +98,20 @@
   <span id="footInfo"></span>
   <span class="foot-hint">拖拽色带改期 · 点击色带标记进度 · 点击项目名查看详情 · 数据自动保存</span>
 </footer>
+</div>
+
+<section id="gate" hidden aria-label="登录">
+  <div class="gate-card">
+    <svg class="brand-mark gate-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor" opacity=".12"/><rect x="6" y="8" width="14" height="4" rx="2" fill="#2563eb"/><rect x="10" y="14" width="16" height="4" rx="2" fill="#16a34a"/><rect x="6" y="20" width="10" height="4" rx="2" fill="#d97706"/></svg>
+    <h1>采购项目排期看板</h1>
+    <p class="gate-sub">输入访问密码查看项目排期</p>
+    <div class="field"><label for="gatePwd">密码</label><input type="password" id="gatePwd" autocomplete="off" placeholder="访客或管理员密码"></div>
+    <p class="gate-err" id="gateErr" hidden></p>
+    <button class="btn gold gate-btn" id="gateLogin">登录</button>
+    <p class="hint" id="gateSetup" hidden>尚未设置访问密码。管理员请点下方按钮，用令牌登录后完成设置向导。</p>
+    <button class="ghost-btn gate-adv" id="gateAdv">令牌登录 / 初始设置</button>
+  </div>
+</section>
 
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 <div class="scrim" id="scrim" hidden></div>
