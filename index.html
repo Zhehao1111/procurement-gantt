@@ -37,15 +37,9 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.5 13.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     <input type="search" id="searchInput" placeholder="搜索项目 / 节点…（按 / 聚焦）" aria-label="搜索项目或节点">
   </div>
-  <select id="methodFilter" class="select" aria-label="按采购方式筛选"></select>
-  <select id="contactFilter" class="select" aria-label="按业务对接人筛选"></select>
-  <select id="statusFilter" class="select" aria-label="按状态筛选">
-    <option value="all">全部状态</option>
-    <option value="active">进行中</option>
-    <option value="overdue">延期</option>
-    <option value="pending">未开始</option>
-    <option value="done">已完成</option>
-  </select>
+  <div class="ms" id="methodFilter" aria-label="按采购方式筛选"></div>
+  <div class="ms" id="contactFilter" aria-label="按业务对接人筛选"></div>
+  <div class="ms" id="statusFilter" aria-label="按状态筛选"></div>
   <select id="sortSelect" class="select" aria-label="排序">
     <option value="start">按开始日期</option>
     <option value="startDesc">按开始日期 ↓</option>

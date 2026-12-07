@@ -270,7 +270,7 @@ function seed() {
 
 /* ---------- state & persistence ---------- */
 let data = null;
-let ui = { zoom: 'day', method: 'all', contact: 'all', status: 'all', sort: 'start', search: '', views: [], view: 'default' };
+let ui = { zoom: 'day', method: [], contact: [], status: [], sort: 'start', search: '', views: [], view: 'default' };
 let mode = 'local', owner = true, cloudVersion = 0, lastSaved = '';
 const undoStack = [];
 const selection = new Set();
@@ -328,7 +328,9 @@ function clearSession() {
   owner = false; guest = false;
 }
 
-function loadUI() { try { const u = JSON.parse(localStorage.getItem(LS_UI)); if (u) ui = { ...ui, ...u }; } catch (e) {} }
+function normFilter(v) { return Array.isArray(v) ? v : (!v || v === 'all') ? [] : [v]; }
+function normalizeUI() { ui.method = normFilter(ui.method); ui.contact = normFilter(ui.contact); ui.status = normFilter(ui.status); }
+function loadUI() { try { const u = JSON.parse(localStorage.getItem(LS_UI)); if (u) ui = { ...ui, ...u }; } catch (e) {} normalizeUI(); }
 function saveUI() { try { localStorage.setItem(LS_UI, JSON.stringify(ui)); } catch (e) {} }
 async function fetchJSON(url, opt) {
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 3500);
@@ -571,10 +573,10 @@ function guard() { if (!owner) { toast('只读视图：仅采购负责人可编�
 /* ---------- filtering ---------- */
 function visibleProjects() {
   let list = data.projects.filter(p => {
-    if (ui.method !== 'all' && p.method !== ui.method) return false;
-    if (ui.contact !== 'all' && (p.contact || '') !== ui.contact) return false;
+    if (ui.method.length && !ui.method.includes(p.method)) return false;
+    if (ui.contact.length && !ui.contact.includes(p.contact || '')) return false;
     const st = projectStats(p).status;
-    if (ui.status !== 'all' && st !== ui.status) return false;
+    if (ui.status.length && !ui.status.includes(st)) return false;
     if (ui.search) {
       const q = ui.search.toLowerCase();
       const hit = p.name.toLowerCase().includes(q) || p.method.includes(q) || (p.contact || '').toLowerCase().includes(q) || p.stages.some(s => s.name.toLowerCase().includes(q));
@@ -607,8 +609,9 @@ function dataBounds() {
 function renderAll() {
   S = data.settings;
   calcLeftW(); dw = ZOOM_DW[ui.zoom];
-  renderStats(); renderFilters(); renderGantt(); renderToolbarState(); renderBulk(); renderFoot(); renderEmpty();
+  buildFilterControls(); renderBoard();
 }
+function renderBoard() { renderStats(); renderGantt(); renderToolbarState(); renderBulk(); renderFoot(); renderEmpty(); }
 function renderStats() {
   const stats = data.projects.map(p => projectStats(p));
   const open = stats.filter(s => s.status !== 'done').length;
@@ -622,16 +625,50 @@ function renderStats() {
     <button class="stat" data-stat="soon" title="未来7天启动的节点"><b>${soon}</b><span>近7天启动节点</span></button>
     <button class="stat ok" data-stat="done" title="点击筛选已完成"><b>${done}</b><span>已完成</span></button>`;
 }
-function renderFilters() {
-  $('#methodFilter').innerHTML = ['all', ...METHODS].map(m =>
-    `<option value="${m}">${m === 'all' ? '采购方式' : m}</option>`).join('');
-  const contacts = [...new Set(data.projects.map(p => p.contact || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh'));
-  $('#contactFilter').innerHTML = `<option value="all">对接人</option>` +
-    contacts.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+const FILTER_DEFS = [
+  { key: 'method', el: '#methodFilter', placeholder: '采购方式', options: () => METHODS.map(m => ({ v: m, label: m })) },
+  { key: 'contact', el: '#contactFilter', placeholder: '对接人', options: () => [...new Set(data.projects.map(p => p.contact || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')).map(c => ({ v: c, label: c })) },
+  { key: 'status', el: '#statusFilter', placeholder: '全部状态', options: () => [['active', '进行中'], ['overdue', '延期'], ['pending', '未开始'], ['done', '已完成']].map(([v, label]) => ({ v, label })) },
+];
+function buildFilterControls() {
+  for (const f of FILTER_DEFS) {
+    const el = $(f.el); if (!el) continue;
+    el.innerHTML = `
+      <button class="ms-toggle" type="button" aria-haspopup="listbox" aria-expanded="false">
+        <span class="ms-sum">${esc(f.placeholder)}</span>
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="ms-panel" hidden role="listbox" aria-multiselectable="true" aria-label="${esc(f.placeholder)}">
+        <label class="ms-opt ms-all"><input type="checkbox" data-ms-all="${f.key}"> 全部</label>
+        ${f.options().map(o => `<label class="ms-opt"><input type="checkbox" data-ms-key="${f.key}" value="${esc(o.v)}"> ${esc(o.label)}</label>`).join('')}
+      </div>`;
+  }
+  syncFilterControls();
+}
+function syncFilterControls() {
+  for (const f of FILTER_DEFS) {
+    const el = $(f.el); if (!el) continue;
+    const sel = ui[f.key] || [];
+    const opts = f.options();
+    const labelOf = v => (opts.find(o => o.v === v) || {}).label || v;
+    const sum = el.querySelector('.ms-sum');
+    if (sum) {
+      if (!sel.length) { sum.textContent = f.placeholder; sum.title = ''; }
+      else { const names = sel.map(labelOf); sum.textContent = names[0] + (sel.length > 1 ? ` +${sel.length - 1}` : ''); sum.title = names.join('、'); }
+    }
+    const all = el.querySelector('[data-ms-all]'); if (all) all.checked = sel.length === 0;
+    el.querySelectorAll('[data-ms-key]').forEach(cb => { cb.checked = sel.includes(cb.value); });
+  }
+}
+function closeAllMs() {
+  document.querySelectorAll('.ms').forEach(el => {
+    const p = el.querySelector('.ms-panel'); if (p) p.hidden = true;
+    const t = el.querySelector('.ms-toggle'); if (t) t.setAttribute('aria-expanded', 'false');
+  });
 }
 function renderToolbarState() {
-  $('#statusFilter').value = ui.status; $('#sortSelect').value = ui.sort; $('#searchInput').value = ui.search;
-  $('#methodFilter').value = ui.method; $('#contactFilter').value = ui.contact;
+  $('#sortSelect').value = ui.sort; $('#searchInput').value = ui.search;
+  syncFilterControls();
   document.querySelectorAll('#zoomSeg button').forEach(b => b.classList.toggle('on', b.dataset.zoom === ui.zoom));
   const vs = $('#viewSelect');
   vs.innerHTML = `<option value="default">默认视图</option>` + ui.views.map((v, i) => `<option value="${i}">${esc(v.name)}</option>`).join('');
@@ -1042,7 +1079,7 @@ function openTripModal(trip) {
     <div class="field"><label>标签（同事可见）</label><input type="text" id="trLabel" value="${trip ? esc(trip.label) : ''}" placeholder="如：审厂·××供应商"></div>
     <div class="field"><label>关联项目（可选）</label><select id="trProject"><option value="">不关联</option>${data.projects.map(p => `<option value="${p.id}" ${trip && trip.projectId === p.id ? 'selected' : ''}>${esc(shortName(p.name))}</option>`).join('')}</select></div>
     <p class="hint">出差区间会计入当日业务安排负荷；与开标日重叠时触发冲突警示。</p>`,
-    `<button class="btn" data-act="m-cancel">取消</button><button class="btn gold" data-act="tr-save">${trip ? '保存' : '标记'}</button>`,
+    `${trip ? '<button class="btn red" data-act="tr-del">删除</button>' : ''}<button class="btn" data-act="m-cancel">取消</button><button class="btn gold" data-act="tr-save">${trip ? '保存' : '标记'}</button>`,
     { type: 'trip', id: trip ? trip.id : null });
 }
 function openSaveView() {
@@ -1133,12 +1170,12 @@ ganttInner.addEventListener('click', e => {
   const op = e.target.closest('[data-open-p]');
   if (op) { openProjectDrawer(op.dataset.openP); return; }
   const trip = e.target.closest('[data-trip]');
-  if (trip) { openArrangements(); return; }
+  if (trip) { const tr = data.trips.find(x => x.id === trip.dataset.trip); if (owner && tr) openTripModal(tr); else openArrangements(); return; }
   const day = e.target.closest('[data-day]');
   if (day) { openArrangements(day.dataset.day); return; }
   const bar = e.target.closest('.bar');
   if (bar) { openStageDrawer(bar.dataset.pid, +bar.dataset.si); return; }
-  if (e.target.closest('[data-act="clear-filter"]')) { ui.method = 'all'; ui.contact = 'all'; ui.status = 'all'; ui.search = ''; saveUI(); renderAll(); }
+  if (e.target.closest('[data-act="clear-filter"]')) { ui.method = []; ui.contact = []; ui.status = []; ui.search = ''; saveUI(); renderAll(); }
 });
 ganttInner.addEventListener('pointerover', e => {
   if (drag) return;
@@ -1404,6 +1441,13 @@ modalFoot.addEventListener('click', async e => {
     if (!drawer.hidden) openArrangements();
     return;
   }
+  if (act === 'tr-del') {
+    if (!guard()) return;
+    const id = modalCtx.id; pushUndo(); data.trips = data.trips.filter(t => t.id !== id);
+    closeModal(); commit('出差标记已删除', true);
+    if (!drawer.hidden) openArrangements();
+    return;
+  }
   if (act === 'sv-save') {
     const name = $('#svName').value.trim(); if (!name) { toast('请填写视图名称', 'err'); return; }
     ui.views.push({ name, ui: { zoom: ui.zoom, method: ui.method, contact: ui.contact, status: ui.status, sort: ui.sort, search: ui.search } });
@@ -1466,14 +1510,28 @@ $('#btnGhRefresh').addEventListener('click', async () => {
 $('#btnTrip').addEventListener('click', () => openTripModal(null));
 $('#btnToday').addEventListener('click', () => scrollToDay(TODAY, false));
 $('#zoomSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.zoom === ui.zoom) return; const anchor = leftDay(); ui.zoom = b.dataset.zoom; saveUI(); renderAll(); scrollToDay(anchor, false); });
-$('#methodFilter').addEventListener('change', e => { ui.method = e.target.value; ui.view = 'default'; saveUI(); renderAll(); });
-$('#contactFilter').addEventListener('change', e => { ui.contact = e.target.value; ui.view = 'default'; saveUI(); renderAll(); });
-$('#statusFilter').addEventListener('change', e => { ui.status = e.target.value; ui.view = 'default'; saveUI(); renderAll(); });
+for (const f of FILTER_DEFS) {
+  const el = $(f.el);
+  el.addEventListener('click', e => {
+    const tog = e.target.closest('.ms-toggle'); if (!tog) return;
+    const panel = el.querySelector('.ms-panel'); const willOpen = panel.hidden;
+    closeAllMs(); panel.hidden = !willOpen; tog.setAttribute('aria-expanded', String(willOpen));
+  });
+  el.addEventListener('change', e => {
+    const cb = e.target;
+    if (cb.matches('[data-ms-all]')) ui[f.key] = [];
+    else if (cb.matches('[data-ms-key]')) { const v = cb.value; ui[f.key] = cb.checked ? [...ui[f.key], v] : ui[f.key].filter(x => x !== v); }
+    else return;
+    ui.view = 'default'; saveUI(); renderBoard();
+  });
+}
+document.addEventListener('click', e => { if (!e.target.closest('.ms')) closeAllMs(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllMs(); });
 $('#sortSelect').addEventListener('change', e => { ui.sort = e.target.value; saveUI(); renderAll(); });
 $('#searchInput').addEventListener('input', e => { ui.search = e.target.value; ui.view = 'default'; saveUI(); renderAll(); });
 $('#viewSelect').addEventListener('change', e => {
   ui.view = e.target.value;
-  if (ui.view !== 'default') { const v = ui.views[+ui.view]; if (v) Object.assign(ui, v.ui); }
+  if (ui.view !== 'default') { const v = ui.views[+ui.view]; if (v) { Object.assign(ui, v.ui); normalizeUI(); } }
   saveUI(); renderAll();
 });
 $('#btnSaveView').addEventListener('click', openSaveView);
@@ -1481,7 +1539,7 @@ $('#stats').addEventListener('click', e => {
   const s = e.target.closest('[data-stat]'); if (!s) return;
   const k = s.dataset.stat;
   if (k === 'soon') { scrollToDay(TODAY, true); return; }
-  ui.status = k === 'all' ? 'all' : k; ui.view = 'default'; saveUI(); renderAll();
+  ui.status = k === 'all' ? [] : [k]; ui.view = 'default'; saveUI(); renderAll();
 });
 $('#bulkClear').addEventListener('click', () => { selection.clear(); renderAll(); });
 $('#bulkDelete').addEventListener('click', () => {
