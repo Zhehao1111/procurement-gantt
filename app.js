@@ -766,9 +766,10 @@ function applyReadonly() {
 }
 function showGate() {
   $('#app').hidden = true; $('#gate').hidden = false;
-  $('#gateSetup').hidden = !!ghAuth;
-  $('#gatePwd').disabled = !ghAuth;
-  $('#gateLogin').disabled = !ghAuth;
+  const ready = !!(ghAuth && ghAuth.wraps);
+  $('#gateSetup').hidden = ready;
+  $('#gatePwd').disabled = !ready;
+  $('#gateLogin').disabled = !ready;
 }
 function hideGate() { $('#gate').hidden = true; $('#app').hidden = false; }
 
@@ -1330,7 +1331,7 @@ modalFoot.addEventListener('click', async e => {
   if (act === 'pwd-login') {
     const pwd = $('#lgPwd').value;
     if (!pwd) { toast('请输入密码', 'err'); return; }
-    if (!ghAuth) { toast('尚未设置密码登录：请点「密码设置」先完成向导', 'err'); return; }
+    if (!ghAuth || !ghAuth.wraps) { toast('密码登录尚未就绪：请点「密码设置」完成向导', 'err'); return; }
     btn.disabled = true; btn.textContent = '验证中…';
     try {
       const role = await passwordLogin(pwd);
@@ -1425,7 +1426,7 @@ function openGhLoginModal() {
   openModal('登录', `
   <p class="hint">输入管理员密码可编辑排期；输入访客密码可查看看板并留言。密码只在本浏览器内用于解密凭据，不上传、不保存。</p>
   <div class="field"><label>密码</label><input type="password" id="lgPwd" autocomplete="off" placeholder="管理员或访客密码"></div>
-  ${ghAuth ? '' : '<p class="hint">尚未设置密码登录：管理员请点下方「密码设置」按向导完成。</p>'}
+  ${ghAuth && ghAuth.wraps ? '' : '<p class="hint">密码登录尚未就绪：管理员请点下方「密码设置」按向导完成。</p>'}
   <details class="adv-login"><summary>令牌登录（高级）</summary>
     <div class="field"><label>令牌</label><input type="password" id="ghPat" autocomplete="off" placeholder="github_pat_…"></div>
     <div class="btnrow"><button class="btn" data-act="gh-login">用令牌登录并同步</button></div>
@@ -1436,7 +1437,7 @@ $('#btnGhLogin').addEventListener('click', () => openGhLoginModal());
 $('#gateAdv').addEventListener('click', () => openGhLoginModal());
 $('#gateLogin').addEventListener('click', async () => {
   const err = $('#gateErr'); err.hidden = true;
-  if (!ghAuth) { err.textContent = '尚未设置访问密码：管理员请点下方「令牌登录 / 初始设置」。'; err.hidden = false; return; }
+  if (!ghAuth || !ghAuth.wraps) { err.textContent = '密码登录尚未就绪：管理员请点下方「令牌登录 / 初始设置」。'; err.hidden = false; return; }
   const pwd = $('#gatePwd').value;
   if (!pwd) { err.textContent = '请输入密码。'; err.hidden = false; return; }
   const btn = $('#gateLogin'); btn.disabled = true; btn.textContent = '验证中…';
