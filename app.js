@@ -19,7 +19,7 @@ const fmtCN = s => { const t = d(s); return `${t.getMonth() + 1}/${t.getDate()} 
 
 /* ---------- constants ---------- */
 const LEVELS = ['30万以下', '一般', '重大', '特别重大'];
-const METHODS = ['公开招标', '邀请招标', '单一来源', '合作采购', '商务洽谈'];
+const METHODS = ['公开招标', '邀请招标', '单一来源', '合作采购', '商务洽谈', '询比价', '30万以下'];
 const DEFAULT_TEMPLATE = [
   { id: 'n1', name: '公告评审及审批', days: 2 },
   { id: 'n2', name: '立项审批流程', days: 2 },
@@ -39,6 +39,9 @@ const DEFAULT_TEMPLATE = [
   { id: 'n16', name: '开标', days: 1, milestone: true },
   { id: 'n17', name: '定点会及定点流程审批', days: 3, milestone: true },
   { id: 'n18', name: '中标通知书发放', days: 1, milestone: true },
+  { id: 'n19', name: '合同签署', days: 5 },
+  { id: 'n20', name: 'EPS准入', days: 3 },
+  { id: 'n21', name: '价格维护', days: 2 },
 ];
 const DEFAULT_MATRIX = { n4: [3, 3, 5, 10], n8: [5, 7, 7, 10], n9: [5, 7, 7, 10], n11: [5, 7, 7, 10], n14: [7, 7, 10, 14], n15: [5, 7, 7, 10] };
 const DEFAULT_EVENTS = ['n16', 'n17', 'n18', 'n9'];
@@ -98,7 +101,7 @@ function nodeDays(tpl, level) {
 function buildStages(p, cursorOverride) {
   const stages = []; let cursor = cursorOverride ? d(cursorOverride) : d(p.start);
   S.template.forEach((tpl, i) => {
-    if (tpl.optional && !p.includeExtra) { stages.push({ tplId: tpl.id, name: tpl.name, days: nodeDays(tpl, p.level), skipped: true, start: null, end: null, actualEnd: null, note: '', ms: !!tpl.milestone }); return; }
+    if ((tpl.optional && !p.includeExtra) || (tpl.id === 'n20' && p.method === '公开招标')) { stages.push({ tplId: tpl.id, name: tpl.name, days: nodeDays(tpl, p.level), skipped: true, start: null, end: null, actualEnd: null, note: '', ms: !!tpl.milestone }); return; }
     const days = nodeDays(tpl, p.level);
     const s = firstWorkdayOnAfter(cursor), e = spanEnd(s, days);
     stages.push({ tplId: tpl.id, name: tpl.name, days, skipped: false, start: iso(s), end: iso(e), actualEnd: null, note: '', ms: !!tpl.milestone });
@@ -174,46 +177,85 @@ function computeDayInfo(fromIso, toIso) {
 /* ---------- seed ---------- */
 function seed() {
   S = defaultSettings();
-  const cumWorkdays = (level, k) => {
+  const cumWorkdays = (level, k, method) => {
     let cum = 0, n = 0;
     for (const tpl of S.template) {
       if (tpl.optional) continue;
+      if (tpl.id === 'n20' && method === '公开招标') continue;
       if (n >= k) break;
       cum += nodeDays(tpl, level); n++;
     }
     return cum;
   };
-  const curDays = (level, k) => {
+  const curDays = (level, k, method) => {
     let n = 0;
     for (const tpl of S.template) {
       if (tpl.optional) continue;
+      if (tpl.id === 'n20' && method === '公开招标') continue;
       if (n === k) return nodeDays(tpl, level);
       n++;
     }
     return 1;
   };
-  // [名称, 方式, 等级, 已完成节点数, 固定开始日(可选)] —— 进度为估算，界面可校准
+  // [名称, 方式, 等级, 已完成节点数, 固定开始日(可选), 对接人] —— 进度为估算，界面可校准
   const rows = [
-    ['[2026.02]_公开招标_重大_领克900喷绘地板', '公开招标', '重大', 13, '2026-02-02'],
-    ['[2026.06]_单一来源_一般_吉利汽车2026年对讲机', '单一来源', '一般', 8, null],
-    ['[2026.07]_公开招标_重大_吉利、领克行车记录仪', '公开招标', '重大', 13, null],
-    ['[2026.07]_公开招标_一般_领克挡泥板', '公开招标', '一般', 12, null],
-    ['[2026.07]_公开招标_重大_吉利汽车2026年第二批底护板集采采购项目', '公开招标', '重大', 16, '2026-08-03'],
-    ['[2026.08]_公开招标_一般_领克、吉利门槛装饰条集采', '公开招标', '一般', 14, null],
-    ['[2026.08]_合作采购_一般_车载移动补胎无油空压机', '合作采购', '一般', 18, '2026-06-01'],
-    ['[2026.08]_单一来源_一般_吉利汽车2026年车台', '单一来源', '一般', 4, null],
-    ['[2026.09]_公开招标_重大_吉利汽车2026年第一批脚垫集采采购项目', '公开招标', '重大', 10, null],
-    ['[2026.09]_公开招标_一般_领克900电动踏板', '公开招标', '一般', 8, null],
-    ['[2026.09]_公开招标_一般_领克900车顶平台', '公开招标', '一般', 8, null],
-    ['[2026.10]_公开招标_重大_吉利汽车2026年第二批脚垫集采采购项目', '公开招标', '重大', 6, null],
-    ['[2026.10]_公开招标_一般_领克900侧箱', '公开招标', '一般', 5, null],
-    ['[2026.11]_公开招标_一般_领克900电动尾门', '公开招标', '一般', 3, null],
-    ['[2026.11]_公开招标_一般_吉利星越L车顶平台', '公开招标', '一般', 2, null],
-    ['[2026.12]_公开招标_一般_吉利星越L侧箱', '公开招标', '一般', 0, '2026-12-07'],
+    ['雷达汽车光储充一体化产品样件（沙特）采购项目', '30万以下', '30万以下', 20, null, '毕公明'],
+    ['吉利汽车2025年底护板第二批集采采购项目', '公开招标', '一般', 19, null, '沈斌超'],
+    ['大疆无人机市充器', '30万以下', '30万以下', 20, null, '呼延洪'],
+    ['雷达汽车光伏系统全套采购项目', '询比价', '一般', 20, null, '刘衡'],
+    ['雷达汽车植保无人机平台第二代', '公开招标', '一般', 19, null, '刘衡'],
+    ['极氪8X拓乐车载行李架', '合作采购', '一般', 20, null, '沈斌超'],
+    ['雷达车载警示灯', '30万以下', '30万以下', 20, null, '张沙沙'],
+    ['雷达水箱', '公开招标', '一般', 19, null, '刘衡'],
+    ['夜间照明灯', '30万以下', '30万以下', 20, null, '卢杰'],
+    ['大疆无人机市充器', '30万以下', '30万以下', 20, null, '呼延洪'],
+    ['吉利汽车2026年第一批底护板集采', '公开招标', '一般', 19, null, '沈斌超'],
+    ['PSP380转接线', '30万以下', '30万以下', 20, null, '于希洋'],
+    ['物联网关', '30万以下', '30万以下', 20, null, '卢杰'],
+    ['植保无人机铝平台', '30万以下', '30万以下', 20, null, '刘衡'],
+    ['领克07GT拓乐行李架横杆和侧边帐篷', '合作采购', '一般', 20, null, '周鹏'],
+    ['巡检无人机机库总成样件', '30万以下', '30万以下', 20, null, '毕公明'],
+    ['PSD21智能双路适配器样件', '30万以下', '30万以下', 20, null, '毕公明'],
+    ['车载OBC（充电机）样件采购', '30万以下', '30万以下', 20, null, '毕公明'],
+    ['雷达巡检无人机机库总成样件', '30万以下', '30万以下', 20, null, '刘衡'],
+    ['银河充电宝', '公开招标', '一般', 19, null, '高雅楠'],
+    ['吉利银河等待礼充电宝', '合作采购', '一般', 20, null, '鲁加明'],
+    ['领克挡泥板', '公开招标', '一般', 19, null, '高雅楠'],
+    ['领克、吉利门槛装饰条集采', '公开招标', '一般', 19, null, '高雅楠'],
+    ['吉利、领克行车记录仪', '公开招标', '重大', 19, null, '胡雪媛'],
+    ['吉利车用对讲机', '单一来源', '一般', 20, null, '陈杰'],
+    ['K011尾门门槛装饰条', '30万以下', '30万以下', 20, null, '高雅楠'],
+    ['领克07GT拓乐车载行李架', '合作采购', '一般', 20, null, '沈斌超'],
+    ['吉利D柱梅花标', '30万以下', '30万以下', 20, null, '聂君'],
+    ['K011项目底盘护板设变', '合作采购', '一般', 20, null, '高雅楠'],
+    ['吉利K011车台', '单一来源', '一般', 20, null, '陈杰'],
+    ['小桌板&香氛套件RP样件', '公开招标', '一般', 19, null, '李一夫'],
+    ['深圳佳诺充电桩', '合作采购', '一般', 20, null, '张沙沙'],
+    ['领克900喷绘地板', '公开招标', '重大', 18, null, '江莹莹'],
+    ['C02货箱高盖', '公开招标', '一般', 18, null, '张沙沙'],
+    ['巡检无人机机库', '公开招标', '一般', 18, null, '刘衡'],
+    ['吉利汽车2026年第二批底护板集采', '公开招标', '重大', 18, null, '鲁加明'],
+    ['车载移动补胎无油空压机', '合作采购', '一般', 17, null, '刘衡'],
+    ['磁化放油螺栓', '公开招标', '一般', 17, null, '鲁加明'],
+    ['雷达汽车光伏系统全套采购项目', '合作采购', '一般', 15, null, '刘衡'],
+    ['雷达智能双路适配器采购项目', '合作采购', '一般', 14, null, '刘衡'],
+    ['雷达PSP380 40KW&V2V二代新品测试费', '单一来源', '一般', 14, null, '张沙沙'],
+    ['雷达PSP380&V2V直流充电器二代', '单一来源', '一般', 14, null, '张沙沙'],
+    ['2026年吉利汽车四合一集成式流媒体后视镜项目', '单一来源', '一般', 14, null, '胡雪媛'],
+    ['雷达后斗横杆', '公开招标', '一般', 2, null, '张沙沙'],
+    ['P166项目悬浮轮毂', '公开招标', '一般', 2, null, '聂军'],
+    ['AI随行车采购项目', '公开招标', '一般', 2, null, '李一夫'],
+    ['吉利智能手表钥匙', '公开招标', '一般', 2, null, '朱业浩'],
+    ['吉利蓝牙HUB', '公开招标', '一般', 2, null, '陈钟悠扬'],
+    ['2026年吉利全系4K行车记录仪项目', '公开招标', '一般', 2, null, '胡雪媛'],
+    ['雷达卷帘盖横杆产品', '单一来源', '一般', 6, null, '张沙沙'],
+    ['吉利P162底护板', '公开招标', '一般', 6, null, '高雅楠'],
+    ['吉利汽车公司2026年通用3K行车记录仪设变项目', '合作采购', '一般', 6, null, '沈浩峰'],
+    ['2026年极氪&领克汽车流媒体后视镜项目', '公开招标', '一般', 7, null, '胡雪媛'],
   ];
-  const projects = rows.map(([name, method, level, k, fixedStart]) => {
-    const start = fixedStart || iso(addWorkdays(today(), -(cumWorkdays(level, k) + Math.floor(curDays(level, k) / 2))));
-    const p = { id: uid(), name, method, level, start, includeExtra: false, contact: '', initiated: k > 0, notes: '', createdAt: TODAY };
+  const projects = rows.map(([name, method, level, k, fixedStart, contact]) => {
+    const start = fixedStart || iso(addWorkdays(today(), -(cumWorkdays(level, k, method) + Math.floor(curDays(level, k, method) / 2))));
+    const p = { id: uid(), name, method, level, start, includeExtra: false, contact: contact || '', initiated: k > 0, notes: '', createdAt: TODAY };
     p.stages = buildStages(p);
     let n = 0;
     for (const st of p.stages) { if (st.skipped) continue; if (n < k) { st.actualEnd = st.end; n++; } else break; }
@@ -221,7 +263,7 @@ function seed() {
   });
   return {
     projects,
-    trips: [{ id: uid(), start: '2026-12-15', end: '2026-12-16', label: '审厂·供应商现场', projectId: projects[5].id }],
+    trips: [{ id: uid(), start: '2026-12-15', end: '2026-12-16', label: '审厂·供应商现场', projectId: (projects.find(p => p.name === '领克、吉利门槛装饰条集采') || projects[0]).id }],
     settings: defaultSettings(),
   };
 }
@@ -855,7 +897,7 @@ function openArrangements(focusDay) {
     <div class="section-t">出差标记（${data.trips.length}）</div>
     ${data.trips.length ? data.trips.map(tr => `
       <div class="trip-item">
-        <span class="ci-t" style="color:var(--gold)">✈ ${esc(tr.label)}</span>
+        <span class="ci-t" style="color:var(--teal-deep)">✈ ${esc(tr.label)}</span>
         <span class="ci-d">${fmtCN(tr.start)} ~ ${fmtCN(tr.end)}${tr.projectId ? ' · 关联 ' + esc(shortName((data.projects.find(p => p.id === tr.projectId) || {}).name || '')) : ''}</span>
         <span class="ci-actions owner-only">
           <button class="btn small" data-act="trip-edit" data-id="${tr.id}">编辑</button>
